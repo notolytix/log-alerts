@@ -7,7 +7,7 @@ A lightweight Go tool that queries [VictoriaLogs](https://docs.victoriametrics.c
 1. Queries VictoriaLogs using a [LogsQL](https://docs.victoriametrics.com/victorialogs/logsql/) query.
 2. Groups results by **host** and **service**.
 3. Deduplicates identical log messages, appending a repeat count where applicable.
-4. Splits the output into messages of at most 4000 characters, keeping each host/service block intact.
+4. Splits the output into messages of at most 4000 characters. If a host/service block is too large to fit in one message, it is continued in the next message with `++` appended to the header.
 5. If `MaxGoogleChatBoxes` is set, truncates the message list to that limit.
 6. Appends a **View in Grafana** link to the last message (if `grafanaLogsDashboardURL` is configured).
 7. Sends each message to a Google Chat space via webhook.
@@ -22,24 +22,24 @@ Configuration is loaded from a YAML file (default: `config.yml`).
 app:
   victoriaLogsURL: http://your-victoria-logs-host:9428        # required
   query: '_time:5m level:~"ERROR|WARN"'                       # required — LogsQL query
-  googleWebHookUrl: "https://chat.googleapis.com/..."         # optional — skipped if empty
+  googleWebHookUrl: "https://chat.googleapis.com/..."         # required — Google Chat incoming webhook URL
   grafanaLogsDashboardURL: "https://grafana.example.com/d/x"  # optional — appended as link to last message
   logLength: 350          # truncate individual log messages to this many characters (0 = no limit)
   logger: "text"          # "text" (default) or "json"
   logLevel: "info"        # "debug", "info", "warn", or "error"
-  MaxGoogleChatBoxes: 6   # max number of messages sent to Google Chat (0 = no limit)
+  maxGoogleChatBoxes: 6   # max number of messages sent to Google Chat (0 = no limit)
 ```
 
 | Field                    | Required | Description                                                              |
 |--------------------------|----------|--------------------------------------------------------------------------|
 | `victoriaLogsURL`        | yes      | Base URL of the VictoriaLogs instance                                    |
 | `query`                  | yes      | LogsQL query string                                                      |
-| `googleWebHookUrl`       | no       | Google Chat incoming webhook URL                                         |
+| `googleWebHookUrl`       | yes      | Google Chat incoming webhook URL                                         |
 | `grafanaLogsDashboardURL`| no       | Grafana dashboard URL appended as a clickable link to the last message   |
 | `logLength`              | no       | Max length per log message before truncation (default 0)                 |
 | `logger`                 | no       | Log format: `text` or `json` (default `text`)                            |
 | `logLevel`               | no       | Minimum log level (default `info`)                                       |
-| `MaxGoogleChatBoxes`     | no       | Max number of messages sent to Google Chat; extras are skipped (0 = no limit) |
+| `maxGoogleChatBoxes`     | no       | Max number of messages sent to Google Chat; extras are skipped (0 = no limit) |
 
 ## Running locally
 
