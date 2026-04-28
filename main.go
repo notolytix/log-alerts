@@ -26,7 +26,7 @@ type Config struct {
 		LogLength               int    `yaml:"logLength"`
 		Logger                  string `yaml:"logger"`
 		LogLevel                string `yaml:"logLevel"`
-		MaxGoogleChatBoxes      int    `yaml:"MaxGoogleChatBoxes"`
+		MaxGoogleChatBoxes      int    `yaml:"maxGoogleChatBoxes"`
 	} `yaml:"app"`
 }
 
@@ -54,6 +54,11 @@ type dedupEntry struct {
 	count int
 }
 
+type logBlock struct {
+	header string
+	lines  []string
+}
+
 var logger = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 var httpClient = &http.Client{Timeout: 30 * time.Second}
 
@@ -70,39 +75,54 @@ func main() {
 	logger = newLogger(cfg.App.Logger, cfg.App.LogLevel)
 	logger.Info("starting log-alerts", "configPath", *configPath, "logger", cfg.App.Logger, "logLevel", cfg.App.LogLevel)
 
-	if cfg.App.VictoriaLogsURL == "" || cfg.App.Query == "" {
-		logger.Error("missing required configuration", "required", "app.victoriaLogsURL, app.query")
+	if cfg.App.VictoriaLogsURL == "" || cfg.App.Query == "" || cfg.App.GoogleWebHookURL == "" {
+		logger.Error("missing required configuration", "required", "app.victoriaLogsURL, app.query, app.googleWebHookUrl")
 		os.Exit(1)
 	}
 
-	qURL := cfg.App.VictoriaLogsURL + "/select/logsql/query?" + url.Values{"query": {cfg.App.Query}}.Encode()
+	qURL := strings.TrimSuffix(cfg.App.VictoriaLogsURL, "/") + "/select/logsql/query?" + url.Values{"query": {cfg.App.Query}}.Encode()
 	logger.Info("querying logs", "url", qURL)
 
-	resp := queryVictoriaLogs(qURL)
+	resp, err := queryVictoriaLogs(qURL)
+	if err != nil {
+		logger.Error("querying logs failed", "error", err)
+		os.Exit(1)
+	}
 	defer resp.Body.Close()
 
 	logger.Info("query completed", "status", resp.Status)
 
 	var allLogs []LogEntry
+	const maxScanBuffer = 1 << 20 // 1 MiB per line
 	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, bufio.MaxScanTokenSize), maxScanBuffer)
 	for scanner.Scan() {
 		var entry LogEntry
 		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
 			logger.Warn("failed to parse log entry", "error", err)
 			continue
 		}
+		entry.Msg = strings.Join(strings.Fields(entry.Msg), " ")
 		allLogs = append(allLogs, entry)
 	}
 	if err := scanner.Err(); err != nil {
-		logger.Error("reading query response failed", "error", err)
-		os.Exit(1)
+		if err == bufio.ErrTooLong {
+			logger.Warn("log line exceeded scan buffer limit, skipping remainder of response", "limit_bytes", maxScanBuffer)
+		} else {
+			logger.Error("reading query response failed", "error", err)
+			os.Exit(1)
+		}
 	}
 
 	logger.Info("logs fetched", "count", len(allLogs))
+	if len(allLogs) == 0 {
+		logger.Info("no log entries matched the query, nothing to send")
+		return
+	}
 
-	blocks := buildBlocks(groupLogs(allLogs), cfg.App.LogLength)
+	blocks := buildLogBlocks(groupLogs(allLogs), cfg.App.LogLength)
 
-	messages := splitMessages(blocks, 4000)
+	messages := packMessages(blocks, 4000)
 	if cfg.App.MaxGoogleChatBoxes > 0 && len(messages) > cfg.App.MaxGoogleChatBoxes {
 		logger.Info("max Google Chat boxes reached, truncating", "total", len(messages), "sending", cfg.App.MaxGoogleChatBoxes, "skipped", len(messages)-cfg.App.MaxGoogleChatBoxes)
 		messages = messages[:cfg.App.MaxGoogleChatBoxes]
@@ -111,8 +131,11 @@ func main() {
 		messages[len(messages)-1] += fmt.Sprintf("\n<%s|View in Grafana>", cfg.App.GrafanaLogsDashboardURL)
 	}
 	for i, msg := range messages {
-		logger.Info("sending message to chat", "index", i+1, "total", len(messages), "chars", len(msg))
-		sendToGoogleChat(cfg.App.GoogleWebHookURL, msg)
+		logger.Info("sending message to chat", "index", i+1, "total", len(messages), "chars", len([]rune(msg)))
+		if err := sendToGoogleChat(cfg.App.GoogleWebHookURL, msg); err != nil {
+			logger.Error("sending message failed", "index", i+1, "error", err)
+			os.Exit(1)
+		}
 	}
 }
 
@@ -160,26 +183,78 @@ func parseLogLevel(level string) slog.Level {
 }
 
 func trimLogMessage(msg string, maxLen int) string {
-	if maxLen > 0 && len(msg) > maxLen {
-		return msg[:maxLen] + "..."
+	if maxLen <= 0 {
+		return msg
+	}
+	runes := []rune(msg)
+	if len(runes) > maxLen {
+		return string(runes[:maxLen]) + "..."
 	}
 	return msg
 }
 
-func splitMessages(blocks []string, maxLen int) []string {
-	var messages []string
-	var current strings.Builder
+func packMessages(blocks []logBlock, maxLen int) []string {
+	const codeOpen = "\n```\n"
+	const codeClose = "```\n"
+	openRunes := len([]rune(codeOpen))
+	closeRunes := len([]rune(codeClose))
 
-	for _, block := range blocks {
-		if current.Len()+len(block) > maxLen && current.Len() > 0 {
-			messages = append(messages, strings.TrimRight(current.String(), "\n")+"\n...")
-			current.Reset()
+	var messages []string
+	var cur strings.Builder
+	curLen := 0
+
+	flush := func() {
+		if cur.Len() > 0 {
+			messages = append(messages, strings.TrimRight(cur.String(), "\n"))
+			cur.Reset()
+			curLen = 0
 		}
-		current.WriteString(block)
 	}
-	if current.Len() > 0 {
-		messages = append(messages, strings.TrimRight(current.String(), "\n"))
+
+	for _, blk := range blocks {
+		if len(blk.lines) == 0 {
+			continue
+		}
+		contSuffix := ""
+		lineIdx := 0
+		for lineIdx < len(blk.lines) {
+			hdr := blk.header + contSuffix
+			hdrRunes := len([]rune(hdr))
+			sectionOverhead := hdrRunes + openRunes + closeRunes
+			if curLen+sectionOverhead > maxLen && curLen > 0 {
+				flush()
+			}
+			cur.WriteString(hdr)
+			cur.WriteString(codeOpen)
+			curLen += hdrRunes + openRunes
+			wroteAny := false
+			for lineIdx < len(blk.lines) {
+				lineRunes := len([]rune(blk.lines[lineIdx]))
+				if curLen+lineRunes+closeRunes > maxLen {
+					if !wroteAny {
+						// force-write to avoid infinite loop on an oversized single line
+						cur.WriteString(blk.lines[lineIdx])
+						curLen += lineRunes
+						lineIdx++
+						wroteAny = true
+					}
+					break
+				}
+				cur.WriteString(blk.lines[lineIdx])
+				curLen += lineRunes
+				lineIdx++
+				wroteAny = true
+			}
+			cur.WriteString(codeClose)
+			curLen += closeRunes
+			if lineIdx < len(blk.lines) {
+				flush()
+				contSuffix = " ++"
+			}
+		}
 	}
+
+	flush()
 	return messages
 }
 
@@ -194,14 +269,14 @@ func groupLogs(logs []LogEntry) map[string]map[string][]LogEntry {
 	return grouped
 }
 
-func buildBlocks(grouped map[string]map[string][]LogEntry, logLength int) []string {
+func buildLogBlocks(grouped map[string]map[string][]LogEntry, logLength int) []logBlock {
 	hosts := make([]string, 0, len(grouped))
 	for h := range grouped {
 		hosts = append(hosts, h)
 	}
 	sort.Strings(hosts)
 
-	var blocks []string
+	var blocks []logBlock
 	for _, host := range hosts {
 		services := make([]string, 0, len(grouped[host]))
 		for s := range grouped[host] {
@@ -209,59 +284,66 @@ func buildBlocks(grouped map[string]map[string][]LogEntry, logLength int) []stri
 		}
 		sort.Strings(services)
 		for _, svc := range services {
-			var b strings.Builder
-			b.WriteString(fmt.Sprintf("*%s - %s:*\n```\n", host, strings.ToUpper(svc)))
+			header := fmt.Sprintf("*%s - %s:*", host, strings.ToUpper(svc))
 
 			var deduped []dedupEntry
-			seen := make(map[string]int)
+			seen := make(map[struct{ level, msg string }]int)
 			for _, entry := range grouped[host][svc] {
-				msg := trimLogMessage(entry.Msg, logLength)
-				key := entry.Level + "|" + msg
+				key := struct{ level, msg string }{entry.Level, entry.Msg}
 				if idx, ok := seen[key]; ok {
 					deduped[idx].count++
 				} else {
 					seen[key] = len(deduped)
-					deduped = append(deduped, dedupEntry{level: entry.Level, msg: msg, count: 1})
+					deduped = append(deduped, dedupEntry{level: entry.Level, msg: trimLogMessage(entry.Msg, logLength), count: 1})
 				}
 			}
+
+			lines := make([]string, 0, len(deduped))
 			for _, d := range deduped {
 				if d.count > 1 {
-					b.WriteString(fmt.Sprintf("%-5s %s => %d\n", d.level, d.msg, d.count))
+					lines = append(lines, fmt.Sprintf("%-5s %s => %d\n", d.level, d.msg, d.count))
 				} else {
-					b.WriteString(fmt.Sprintf("%-5s %s\n", d.level, d.msg))
+					lines = append(lines, fmt.Sprintf("%-5s %s\n", d.level, d.msg))
 				}
 			}
-			b.WriteString("```\n")
-			blocks = append(blocks, b.String())
+			blocks = append(blocks, logBlock{header: header, lines: lines})
 		}
 	}
 	return blocks
 }
 
-func queryVictoriaLogs(qURL string) *http.Response {
+func queryVictoriaLogs(qURL string) (*http.Response, error) {
 	var resp *http.Response
-	withRetry("victoria logs query", func() error {
+	err := withRetry("victoria logs query", func() error {
 		var err error
 		resp, err = httpClient.Get(qURL)
-		return err
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			resp.Body.Close()
+			return fmt.Errorf("unexpected status %s", resp.Status)
+		}
+		return nil
 	})
-	return resp
+	return resp, err
 }
 
-func sendToGoogleChat(webhookURL, text string) {
+func sendToGoogleChat(webhookURL, text string) error {
 	if webhookURL == "" {
 		logger.Warn("no webhook URL configured, skipping send")
-		return
+		return nil
 	}
 	payload := map[string]string{"text": text}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		logger.Error("marshalling payload failed", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("marshalling payload: %w", err)
 	}
 
-	withRetry("google chat webhook", func() error {
-		resp, err := httpClient.Post(webhookURL, "application/json", bytes.NewReader(body))
+	reader := bytes.NewReader(body)
+	return withRetry("google chat webhook", func() error {
+		reader.Seek(0, 0)
+		resp, err := httpClient.Post(webhookURL, "application/json", reader)
 		if err != nil {
 			return err
 		}
@@ -274,15 +356,14 @@ func sendToGoogleChat(webhookURL, text string) {
 	})
 }
 
-func withRetry(operation string, fn func() error) {
+func withRetry(operation string, fn func() error) error {
 	for attempt := 0; ; attempt++ {
 		err := fn()
 		if err == nil {
-			return
+			return nil
 		}
 		if attempt >= 3 {
-			logger.Error("operation failed after retries", "operation", operation, "error", err)
-			os.Exit(1)
+			return fmt.Errorf("%s failed after %d attempts: %w", operation, attempt+1, err)
 		}
 		logger.Warn("operation failed, retrying", "operation", operation, "attempt", attempt+1, "error", err, "retry_in", "5s")
 		time.Sleep(5 * time.Second)
