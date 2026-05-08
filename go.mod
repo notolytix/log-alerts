@@ -2,4 +2,4 @@ module github.com/Rinsuind/log-alerts
 
 go 1.25.1
 
-require gopkg.in/yaml.v3 v3.0.1 // indirect
+require github.com/BurntSushi/toml v1.6.0 // indirect
