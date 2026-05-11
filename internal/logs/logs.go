@@ -62,9 +62,22 @@ func (l *Logs) capMessages(messages []string) []string {
 		"cap", l.maxGoogleChatBoxes,
 		"dropped", dropped,
 	)
-	messages = messages[:l.maxGoogleChatBoxes]
-	messages[len(messages)-1] += fmt.Sprintf("\n_%d more message(s) dropped to stay within the %d-box cap._", dropped, l.maxGoogleChatBoxes)
-	return messages
+	kept := messages[:l.maxGoogleChatBoxes]
+	note := fmt.Sprintf("_%d more message(s) dropped to stay within the %d-box cap._", dropped, l.maxGoogleChatBoxes)
+	candidate := kept[len(kept)-1] + "\n" + note
+	if len([]rune(candidate)) <= googleChatMaxBoxLength {
+		kept[len(kept)-1] = candidate
+		return kept
+	}
+	if len(kept) > 0 {
+		kept = kept[:len(kept)-1]
+		dropped++
+		note = fmt.Sprintf("_%d more message(s) dropped to stay within the %d-box cap._", dropped, l.maxGoogleChatBoxes)
+	}
+	if runes := []rune(note); len(runes) > googleChatMaxBoxLength {
+		note = string(runes[:googleChatMaxBoxLength])
+	}
+	return append(kept, note)
 }
 
 func (l *Logs) group() map[string]map[string][]types.LogEntry {
