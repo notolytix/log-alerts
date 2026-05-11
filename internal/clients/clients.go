@@ -17,7 +17,7 @@ func NewClient(opts ClientOptions) (*http.Client, error) {
 	if opts.ProxyURL != "" {
 		proxyURL, err := url.Parse(opts.ProxyURL)
 		if err != nil {
-			return nil, fmt.Errorf("invalid proxy URL: %v", err)
+			return nil, fmt.Errorf("invalid proxy URL: %w", err)
 		}
 		tr.Proxy = http.ProxyURL(proxyURL)
 	}

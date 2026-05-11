@@ -55,7 +55,6 @@ func (v *VictoriaLogsClient) QueryLogs(ctx context.Context) ([]types.LogEntry, e
 		return nil, err
 	}
 	defer func() {
-		// Drain any unread body so the underlying connection can be reused.
 		_, _ = io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 	}()
@@ -108,10 +107,7 @@ func (v *VictoriaLogsClient) fetch(ctx context.Context, url string) (*http.Respo
 	return resp, err
 }
 
-// ? This function can be abstracted to a shared utility if more clients are added with similar query patterns in the future.
 func (v *VictoriaLogsClient) buildQuery(baseURL, query string, start, end time.Time) string {
-	// Half-open interval [start, end): the upper bound is exclusive so the
-	// next run's [end, ...) window does not re-fetch boundary entries.
 	q := fmt.Sprintf("_time:[%s, %s) %s",
 		start.UTC().Format(time.RFC3339),
 		end.UTC().Format(time.RFC3339),

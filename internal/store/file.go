@@ -17,7 +17,7 @@ type JsonFileStore struct {
 }
 
 type stateFile struct {
-	LookBack int64 `json:"lookBack"` // unix seconds
+	LookBack int64 `json:"lookBack"` // unix nanoseconds
 }
 
 func NewJsonFileStore(path string, logger *slog.Logger, defaultLookBack, maxLookBack time.Duration) *JsonFileStore {
@@ -45,9 +45,7 @@ func (f *JsonFileStore) Read() (time.Time, error) {
 	if s.LookBack == 0 {
 		return now.Add(-f.defaultLookBack), nil
 	}
-	stored := time.Unix(s.LookBack, 0).UTC()
-	// Guard against unbounded ranges (container stopped for days):
-	// if the stored offset exceeds maxLookBack, fall back to defaultLookBack.
+	stored := time.Unix(0, s.LookBack).UTC()
 	if f.maxLookBack > 0 && now.Sub(stored) > f.maxLookBack {
 		f.logger.Warn(
 			"stored lookback exceeds cap, resetting to default; logs in the gap will be skipped",
@@ -62,13 +60,11 @@ func (f *JsonFileStore) Read() (time.Time, error) {
 }
 
 func (f *JsonFileStore) Write(t time.Time) error {
-	data, err := json.Marshal(stateFile{LookBack: t.Unix()})
+	data, err := json.Marshal(stateFile{LookBack: t.UnixNano()})
 	if err != nil {
 		return fmt.Errorf("encode state: %w", err)
 	}
 	tmp := f.path + ".tmp"
-	// 0o600: state may carry timing info about the deployment; keep it readable
-	// only by the owning user.
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return fmt.Errorf("write state %s: %w", tmp, err)
 	}

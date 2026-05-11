@@ -53,7 +53,6 @@ func main() {
 		logger.Error(msg, args...)
 		os.Exit(1)
 	}
-	// TODO create better validation and error reporting for missing/invalid config values. For now just check the critical ones and fail noisily if they're not set.
 	if cnf.Application.VictoriaLogsURL == "" || cnf.Application.VictoriaLogsQuery == "" || cnf.Receivers.GoogleChatWebHookUrl == "" {
 		fatal("missing required configuration",
 			"required", "victoriaLogsURL, victoriaLogsQuery, googleChatWebHookUrl")
@@ -79,7 +78,7 @@ func main() {
 		defaultLookBackDuration,
 		maxLookBackDuration,
 	)
-	logger.Info("state store initialised", "path", defaultStatePath)
+	logger.Info("state store initialized", "path", defaultStatePath)
 
 	vlc := clients.NewVictoriaLogsClient(
 		httpClient,

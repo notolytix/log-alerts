@@ -13,6 +13,9 @@ type RetryOptions struct {
 }
 
 func Retry(ctx context.Context, logger *slog.Logger, operation string, opts RetryOptions, fn func() error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if logger == nil {
 		logger = slog.Default()
 	}

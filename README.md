@@ -9,7 +9,7 @@ A lightweight Go tool that queries [VictoriaLogs](https://docs.victoriametrics.c
 3. Persists the new timestamp back to the state file so subsequent runs only fetch new entries.
 4. Groups results by **host** and **service**.
 5. Deduplicates identical log messages, appending a repeat count where applicable.
-6. Splits the output into messages of at most ~4000 characters. If a host/service block is too large to fit in one message, it is continued in the next message with `++` appended to the header.
+6. Splits the output into messages of at most ~4050 characters. If a host/service block is too large to fit in one message, it is continued in the next message with `++` appended to the header.
 7. If `maxGoogleChatBoxes` is set, truncates the message list to that limit.
 8. Appends a **View in Grafana** link to the last message (if `grafanaLogsDashboardURL` is configured).
 9. Sends each message to a Google Chat space via webhook.
@@ -86,20 +86,3 @@ To change the schedule, update the cron expression in the `Dockerfile`:
 | Flag      | Default       | Description                    |
 |-----------|---------------|--------------------------------|
 | `-config` | `config.toml` | Path to the configuration file |
-
-## Project layout
-
-```
-cmd/main.go                    # entrypoint: wiring, CLI flags, top-level orchestration
-internal/clients/              # HTTP client, VictoriaLogs query client, Google Chat notifier
-internal/logs/                 # log grouping, deduplication, and Google Chat message formatting
-internal/store/                # JSON file-backed state store for the last query timestamp
-internal/types/                # shared types
-pkg/config.go                  # TOML configuration loader
-pkg/logger.go                  # slog logger factory
-pkg/redact.go                  # secret redaction helpers for logs
-pkg/retry.go                   # generic retry helper with context cancellation
-Dockerfile                     # multi-stage build, alpine + tini + crond + su-exec
-compose.yml                    # docker compose service + state volume
-config.toml                    # example configuration
-```

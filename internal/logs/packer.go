@@ -64,7 +64,6 @@ func (p *packer) writeLines(lines []string, start int) int {
 		lineRunes := len([]rune(lines[i]))
 		if p.curLen+lineRunes+p.closeRunes > p.maxLen {
 			if !wroteAny {
-				// force-write to avoid an infinite loop on an oversized line
 				p.cur.WriteString(lines[i])
 				p.curLen += lineRunes
 				return i + 1
