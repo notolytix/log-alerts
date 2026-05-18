@@ -44,15 +44,15 @@ func NewVictoriaLogsClient(
 	}
 }
 
-func (v *VictoriaLogsClient) QueryLogs(ctx context.Context) ([]types.LogEntry, error) {
+func (v *VictoriaLogsClient) QueryLogs(ctx context.Context) ([]types.LogEntry, time.Time, error) {
 	start, err := v.store.Read()
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	end := time.Now().UTC()
 	resp, err := v.fetch(ctx, v.buildQuery(v.baseURL, v.query, start, end))
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, resp.Body)
@@ -61,12 +61,13 @@ func (v *VictoriaLogsClient) QueryLogs(ctx context.Context) ([]types.LogEntry, e
 
 	entries, err := v.parseEntries(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
-	if err := v.store.Write(end); err != nil {
-		return nil, err
-	}
-	return entries, nil
+	return entries, end, nil
+}
+
+func (v *VictoriaLogsClient) Commit(end time.Time) error {
+	return v.store.Write(end)
 }
 
 func (v *VictoriaLogsClient) parseEntries(r io.Reader) ([]types.LogEntry, error) {
@@ -109,8 +110,8 @@ func (v *VictoriaLogsClient) fetch(ctx context.Context, url string) (*http.Respo
 
 func (v *VictoriaLogsClient) buildQuery(baseURL, query string, start, end time.Time) string {
 	q := fmt.Sprintf("_time:[%s, %s) %s",
-		start.UTC().Format(time.RFC3339),
-		end.UTC().Format(time.RFC3339),
+		start.UTC().Format(time.RFC3339Nano),
+		end.UTC().Format(time.RFC3339Nano),
 		query,
 	)
 	base := strings.TrimSuffix(baseURL, "/")

@@ -12,6 +12,7 @@ type Config struct {
 type Application struct {
 	Logger                  string `toml:"logger"`
 	LogLevel                string `toml:"logLevel"`
+	Interval                string `toml:"interval"`
 	VictoriaLogsURL         string `toml:"victoriaLogsURL"`
 	GrafanaLogsDashboardURL string `toml:"grafanaLogsDashboardURL"`
 	LogLength               int    `toml:"logLength"`

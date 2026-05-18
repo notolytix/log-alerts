@@ -2,33 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log/slog"
 	"os"
-	"time"
+	"os/signal"
+	"syscall"
 
-	"github.com/Rinsuind/log-alerts/internal/clients"
-	"github.com/Rinsuind/log-alerts/internal/logs"
-	"github.com/Rinsuind/log-alerts/internal/store"
+	"github.com/Rinsuind/log-alerts/internal/app"
 	"github.com/Rinsuind/log-alerts/pkg"
 )
-
-// ? It will be env variables in the future, but for now it's easier to manage them as flags. --- IGNORE ---
-const (
-	defaultStatePath = "/var/lib/log-alerts/data/time_position.json"
-	// proxyURL         = ""
-)
-
-var (
-	httpFailedAttempts      = 2
-	httpFailedDelay         = 5 * time.Second
-	defaultLookBackDuration = 5 * time.Minute
-	maxLookBackDuration     = 1 * time.Hour
-)
-
-func bootLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-}
 
 func main() {
 	configPath := flag.String("config", "config.toml", "the path to the configuration file")
@@ -36,97 +19,35 @@ func main() {
 
 	boot := bootLogger()
 
-	cnf, err := pkg.Load(*configPath)
+	cfg, err := pkg.Load(*configPath)
 	if err != nil {
 		boot.Error("failed to load config", "path", *configPath, "error", err)
 		os.Exit(1)
 	}
 
-	logger := pkg.NewLogger(cnf.Application.Logger, cnf.Application.LogLevel)
+	logger := pkg.NewLogger(cfg.Application.Logger, cfg.Application.LogLevel)
 	logger.Info("configuration parsed successfully",
 		"path", *configPath,
-		"logLevel", cnf.Application.LogLevel,
-		"logger", cnf.Application.Logger,
+		"logLevel", cfg.Application.LogLevel,
+		"logger", cfg.Application.Logger,
 	)
 
-	fatal := func(msg string, args ...any) {
-		logger.Error(msg, args...)
+	a, err := app.New(cfg, logger)
+	if err != nil {
+		logger.Error("failed to initialise application", "error", err)
 		os.Exit(1)
 	}
-	if cnf.Application.VictoriaLogsURL == "" || cnf.Application.VictoriaLogsQuery == "" || cnf.Receivers.GoogleChatWebHookUrl == "" {
-		fatal("missing required configuration",
-			"required", "victoriaLogsURL, victoriaLogsQuery, googleChatWebHookUrl")
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if err := a.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		logger.Error("run loop terminated with error", "error", err)
+		os.Exit(1)
 	}
+	logger.Info("log-alerts stopped cleanly")
+}
 
-	httpClient, err := clients.NewClient(clients.ClientOptions{
-		Timeout: 30 * time.Second,
-	})
-	if err != nil {
-		fatal("failed to create http client", "error", err)
-	}
-
-	notifier := clients.NewNotifier(
-		httpClient,
-		logger.With("component", "notifier"),
-		cnf.Receivers.GoogleChatWebHookUrl,
-		pkg.RetryOptions{MaxAttempts: httpFailedAttempts, Delay: httpFailedDelay},
-	)
-
-	stateStore := store.NewJsonFileStore(
-		defaultStatePath,
-		logger.With("component", "state_store"),
-		defaultLookBackDuration,
-		maxLookBackDuration,
-	)
-	logger.Info("state store initialized", "path", defaultStatePath)
-
-	vlc := clients.NewVictoriaLogsClient(
-		httpClient,
-		logger.With("component", "victoria_logs"),
-		cnf.Application.VictoriaLogsURL,
-		cnf.Application.VictoriaLogsQuery,
-		stateStore,
-		pkg.RetryOptions{MaxAttempts: httpFailedAttempts, Delay: httpFailedDelay},
-	)
-
-	ctx := context.Background()
-
-	queryStart := time.Now()
-	entries, err := vlc.QueryLogs(ctx)
-	if err != nil {
-		fatal("failed to query logs", "error", err)
-	}
-	logger.Info("logs queried successfully",
-		"count", len(entries),
-		"duration_ms", time.Since(queryStart).Milliseconds(),
-	)
-	if len(entries) == 0 {
-		logger.Info("no new logs to process, exiting")
-		return
-	}
-
-	formatter := logs.NewLogs(
-		entries,
-		logger.With("component", "formatter"),
-		cnf.Application.LogLength,
-		cnf.Application.MaxGoogleChatBoxes,
-		cnf.Application.GrafanaLogsDashboardURL,
-	)
-	messages := formatter.Format()
-	logger.Info("formatted log messages", "count", len(messages))
-
-	sendStart := time.Now()
-	for i, msg := range messages {
-		if err := notifier.Send(ctx, msg); err != nil {
-			fatal("failed to send notification",
-				"error", err,
-				"index", i,
-				"total", len(messages),
-			)
-		}
-	}
-	logger.Info("notifications sent successfully",
-		"count", len(messages),
-		"duration_ms", time.Since(sendStart).Milliseconds(),
-	)
+func bootLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 }
