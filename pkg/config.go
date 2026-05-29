@@ -1,6 +1,8 @@
 package pkg
 
 import (
+	"strings"
+
 	"github.com/BurntSushi/toml"
 )
 
@@ -29,5 +31,10 @@ func Load(path string) (*Config, error) {
 	if _, err := toml.DecodeFile(path, &cfg); err != nil {
 		return nil, err
 	}
+	cfg.Application.VictoriaLogsQuery = sanitizeQuery(cfg.Application.VictoriaLogsQuery)
 	return &cfg, nil
+}
+
+func sanitizeQuery(q string) string {
+	return strings.Join(strings.Fields(q), " ")
 }
