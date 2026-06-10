@@ -11,7 +11,7 @@ A lightweight Go tool that queries [VictoriaLogs](https://docs.victoriametrics.c
 5. Groups results by **host** and **service**.
 6. Deduplicates identical log messages, appending a repeat count where applicable.
 7. Splits the output into messages of at most ~4050 characters. If a host/service block is too large to fit in one message, it is continued in the next message with `++` appended to the header.
-8. If `maxGoogleChatBoxes` is set, truncates the message list to that limit.
+8. Truncates the message list to `maxGoogleChatBoxes` (default 15, hard-capped at 15 to stay within the per-cycle HTTP budget).
 9. Appends a **View in Grafana** link to the last message (if `grafanaLogsDashboardURL` is configured).
 10. Sends each message to a Google Chat space via webhook.
 
@@ -30,7 +30,8 @@ victoriaLogsURL = "http://your-victoria-logs-host:9428"        # required
 victoriaLogsQuery = '''level:~"ERROR|WARN"'''                  # required — LogsQL query
 grafanaLogsDashboardURL = "https://grafana.example.com/d/x"    # optional — appended as link to last message
 logLength = 300                                                # truncate individual log messages to this many characters (0 = no limit)
-maxGoogleChatBoxes = 6                                         # max number of messages sent to Google Chat (0 = no limit)
+maxGoogleChatBoxes = 6                                         # max number of messages sent to Google Chat (default/cap: 15)
+maxQueryResults = 10000                                        # max log entries fetched per query (default 10000)
 
 [receivers]
 googleChatWebHookUrl = "https://chat.googleapis.com/v1/spaces/..."  # required
@@ -47,7 +48,8 @@ googleChatWebHookUrl = "https://chat.googleapis.com/v1/spaces/..."  # required
 | `logger`                  | no       | Log format: `text` or `json` (default `text`)                                 |
 | `logLevel`                | no       | Minimum log level: `debug`, `info`, `warn`, `error` (default `info`)          |
 | `interval`                | no       | Poll interval as a Go duration string, e.g. `30s`, `5m`, `1h` (default `5m`)  |
-| `maxGoogleChatBoxes`      | no       | Max number of messages sent to Google Chat; extras are skipped (0 = no limit) |
+| `maxGoogleChatBoxes`      | no       | Max number of messages sent to Google Chat; extras are skipped. Defaults to 15 and is clamped to at most 15 so a cycle stays within its HTTP-call budget |
+| `maxQueryResults`         | no       | Max log entries fetched from VictoriaLogs per query, passed as the `limit` parameter (default 10000). A `WARN` is logged when the limit is hit |
 
 ### `[receivers]`
 

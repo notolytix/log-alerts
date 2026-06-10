@@ -19,6 +19,7 @@ type Application struct {
 	GrafanaLogsDashboardURL string `toml:"grafanaLogsDashboardURL"`
 	LogLength               int    `toml:"logLength"`
 	MaxGoogleChatBoxes      int    `toml:"maxGoogleChatBoxes"`
+	MaxQueryResults         int    `toml:"maxQueryResults"`
 	VictoriaLogsQuery       string `toml:"victoriaLogsQuery"`
 }
 

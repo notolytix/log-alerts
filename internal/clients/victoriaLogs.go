@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,12 +19,13 @@ import (
 )
 
 type VictoriaLogsClient struct {
-	client    *http.Client
-	logger    *slog.Logger
-	baseURL   string
-	query     string
-	store     store.LookBackStore
-	retryOpts pkg.RetryOptions
+	client     *http.Client
+	logger     *slog.Logger
+	baseURL    string
+	query      string
+	store      store.LookBackStore
+	retryOpts  pkg.RetryOptions
+	maxResults int
 }
 
 func NewVictoriaLogsClient(
@@ -33,14 +35,16 @@ func NewVictoriaLogsClient(
 	query string,
 	store store.LookBackStore,
 	retryOpts pkg.RetryOptions,
+	maxResults int,
 ) *VictoriaLogsClient {
 	return &VictoriaLogsClient{
-		client:    client,
-		logger:    logger,
-		baseURL:   baseURL,
-		query:     query,
-		store:     store,
-		retryOpts: retryOpts,
+		client:     client,
+		logger:     logger,
+		baseURL:    baseURL,
+		query:      query,
+		store:      store,
+		retryOpts:  retryOpts,
+		maxResults: maxResults,
 	}
 }
 
@@ -62,6 +66,10 @@ func (v *VictoriaLogsClient) QueryLogs(ctx context.Context) ([]types.LogEntry, t
 	entries, err := v.parseEntries(resp.Body)
 	if err != nil {
 		return nil, time.Time{}, err
+	}
+	if v.maxResults > 0 && len(entries) >= v.maxResults {
+		v.logger.Warn("result limit reached; window may contain more entries than reported",
+			"limit", v.maxResults)
 	}
 	return entries, end, nil
 }
@@ -115,6 +123,11 @@ func (v *VictoriaLogsClient) buildQuery(baseURL, query string, start, end time.T
 		query,
 	)
 	base := strings.TrimSuffix(baseURL, "/")
-	params := url.Values{"query": {q}}.Encode()
-	return fmt.Sprintf("%s/select/logsql/query?%s", base, params)
+	values := url.Values{"query": {q}}
+	if v.maxResults > 0 {
+		// Without a limit a log storm can return an arbitrarily large
+		// response, which is parsed fully into memory.
+		values.Set("limit", strconv.Itoa(v.maxResults))
+	}
+	return fmt.Sprintf("%s/select/logsql/query?%s", base, values.Encode())
 }

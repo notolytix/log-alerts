@@ -22,6 +22,10 @@ const (
 	httpFailedAttempts      = 3
 	httpFailedDelay         = 5 * time.Second
 	maxHttpCallsPerCycle    = 16
+	// One call of the per-cycle HTTP budget is the VictoriaLogs query; the
+	// rest bounds how many webhook posts a single cycle may make.
+	maxSendsPerCycle       = maxHttpCallsPerCycle - 1
+	defaultMaxQueryResults = 10000
 )
 
 var httpCallBudget = httpTimeout*time.Duration(httpFailedAttempts) +
@@ -32,6 +36,7 @@ type App struct {
 	logger   *slog.Logger
 	cfg      *pkg.Config
 	interval time.Duration
+	maxBoxes int
 	vlc      *clients.VictoriaLogsClient
 	notifier *clients.Notifier
 }
@@ -46,6 +51,26 @@ func New(cfg *pkg.Config, logger *slog.Logger) (*App, error) {
 	interval, err := parseInterval(cfg.Application.Interval)
 	if err != nil {
 		return nil, fmt.Errorf("invalid interval: %w", err)
+	}
+
+	maxQueryResults := cfg.Application.MaxQueryResults
+	if maxQueryResults < 0 {
+		return nil, fmt.Errorf("maxQueryResults must not be negative, got %d", maxQueryResults)
+	}
+	if maxQueryResults == 0 {
+		maxQueryResults = defaultMaxQueryResults
+	}
+
+	// maxGoogleChatBoxes = 0 used to mean "unlimited", but the number of
+	// sends must stay within the cycle's HTTP budget or the cycle blows its
+	// deadline mid-send and the whole batch is retried next tick.
+	maxBoxes := cfg.Application.MaxGoogleChatBoxes
+	if maxBoxes <= 0 || maxBoxes > maxSendsPerCycle {
+		if maxBoxes > maxSendsPerCycle {
+			logger.Warn("maxGoogleChatBoxes exceeds the per-cycle send budget; clamping",
+				"configured", maxBoxes, "max", maxSendsPerCycle)
+		}
+		maxBoxes = maxSendsPerCycle
 	}
 
 	httpClient, err := clients.NewClient(clients.ClientOptions{Timeout: httpTimeout})
@@ -70,6 +95,7 @@ func New(cfg *pkg.Config, logger *slog.Logger) (*App, error) {
 		cfg.Application.VictoriaLogsQuery,
 		stateStore,
 		retry,
+		maxQueryResults,
 	)
 
 	notifier := clients.NewNotifier(
@@ -83,6 +109,7 @@ func New(cfg *pkg.Config, logger *slog.Logger) (*App, error) {
 		logger:   logger,
 		cfg:      cfg,
 		interval: interval,
+		maxBoxes: maxBoxes,
 		vlc:      vlc,
 		notifier: notifier,
 	}, nil
@@ -146,7 +173,7 @@ func (a *App) cycle(ctx context.Context) error {
 			entries,
 			a.logger.With("component", "formatter"),
 			a.cfg.Application.LogLength,
-			a.cfg.Application.MaxGoogleChatBoxes,
+			a.maxBoxes,
 			a.cfg.Application.GrafanaLogsDashboardURL,
 		)
 		messages := formatter.Format()
