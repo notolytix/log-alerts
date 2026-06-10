@@ -47,7 +47,19 @@ func (l *Logs) Format() []string {
 	messages := l.packMessages(blocks)
 	messages = l.capMessages(messages)
 	if l.grafanaURL != "" && len(messages) > 0 {
-		messages[len(messages)-1] += fmt.Sprintf("\n<%s|View in Grafana>", l.grafanaURL)
+		link := fmt.Sprintf("<%s|View in Grafana>", l.grafanaURL)
+		// The packer fills messages up to the box limit, so appending the
+		// link unconditionally could push the last message over it and get
+		// the whole batch rejected. Fall back to a separate message.
+		candidate := messages[len(messages)-1] + "\n" + link
+		if len([]rune(candidate)) <= googleChatMaxBoxLength {
+			messages[len(messages)-1] = candidate
+		} else if len([]rune(link)) <= googleChatMaxBoxLength {
+			messages = append(messages, link)
+		} else {
+			l.logger.Warn("grafana link exceeds message size limit; dropping it",
+				"link_length", len([]rune(link)))
+		}
 	}
 	return messages
 }
