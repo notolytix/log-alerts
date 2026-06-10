@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -27,6 +28,25 @@ func NewJsonFileStore(path string, logger *slog.Logger, defaultLookBack, maxLook
 		defaultLookBack: defaultLookBack,
 		maxLookBack:     maxLookBack,
 	}
+}
+
+// Init creates the state directory if needed and verifies it is writable.
+// The store is only written at the end of a cycle, after notifications have
+// gone out; without this check an unwritable path surfaces only then, and
+// the uncommitted state makes every later cycle re-send the same alerts.
+func (f *JsonFileStore) Init() error {
+	dir := filepath.Dir(f.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create state dir %s: %w", dir, err)
+	}
+	probe := f.path + ".probe"
+	if err := os.WriteFile(probe, []byte{}, 0o600); err != nil {
+		return fmt.Errorf("state dir %s is not writable: %w", dir, err)
+	}
+	if err := os.Remove(probe); err != nil {
+		return fmt.Errorf("remove probe file %s: %w", probe, err)
+	}
+	return nil
 }
 
 func (f *JsonFileStore) Read() (time.Time, error) {

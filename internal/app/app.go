@@ -61,6 +61,9 @@ func New(cfg *pkg.Config, logger *slog.Logger) (*App, error) {
 		defaultLookBackDuration,
 		maxLookBackDuration,
 	)
+	if err := stateStore.Init(); err != nil {
+		return nil, fmt.Errorf("initialise state store: %w", err)
+	}
 	logger.Info("state store initialised", "path", defaultStatePath)
 
 	vlc := clients.NewVictoriaLogsClient(
