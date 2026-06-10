@@ -5,7 +5,7 @@ A lightweight Go tool that queries [VictoriaLogs](https://docs.victoriametrics.c
 ## How it works
 
 1. On startup runs an initial cycle, then ticks on the configured `interval`.
-2. Reads the last query timestamp from a JSON state file (default: `/var/lib/log-alerts/data/time_position.json`). If absent or stale, falls back to a **5-minute** look-back window (capped at **1 hour**).
+2. Reads the last query timestamp from a JSON state file (default: `/var/lib/log-alerts/data/time_position.json`). If absent or stale, falls back to a **5-minute** look-back window. The staleness cap is **1 hour** or **twice the configured `interval`**, whichever is larger, so a long poll interval never trips the cap between two consecutive cycles.
 3. Queries VictoriaLogs using a [LogsQL](https://docs.victoriametrics.com/victorialogs/logsql/) query starting from that timestamp.
 4. Persists the new timestamp back to the state file so subsequent runs only fetch new entries.
 5. Groups results by **host** and **service**.
@@ -59,7 +59,7 @@ googleChatWebHookUrl = "https://chat.googleapis.com/v1/spaces/..."  # required
 
 The tool tracks the timestamp of the last successful query in a JSON file so that consecutive runs only fetch new log entries. The default path is `/var/lib/log-alerts/data/time_position.json`. In the Docker setup this directory is backed by a named volume (`log-alerts_data`) and owned by the unprivileged `log-alerts` user.
 
-If the file is missing, unreadable, or contains a timestamp older than 1 hour, the tool falls back to a 5-minute look-back window.
+If the file is missing, unreadable, or contains a timestamp older than the lookback cap (1 hour, or twice the configured `interval` if that is larger), the tool falls back to a 5-minute look-back window.
 
 ## Running locally
 

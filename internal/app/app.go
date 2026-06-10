@@ -55,11 +55,24 @@ func New(cfg *pkg.Config, logger *slog.Logger) (*App, error) {
 
 	retry := pkg.RetryOptions{MaxAttempts: httpFailedAttempts, Delay: httpFailedDelay}
 
+	// The lookback cap must comfortably exceed the poll interval: between two
+	// cycles the stored timestamp ages by one full interval, and a cap below
+	// that would reset the window every cycle, silently dropping logs.
+	maxLookBack := maxLookBackDuration
+	if floor := 2 * interval; floor > maxLookBack {
+		maxLookBack = floor
+		logger.Info("raising lookback cap to cover the poll interval",
+			"interval", interval,
+			"default_cap", maxLookBackDuration,
+			"effective_cap", maxLookBack,
+		)
+	}
+
 	stateStore := store.NewJsonFileStore(
 		defaultStatePath,
 		logger.With("component", "state_store"),
 		defaultLookBackDuration,
-		maxLookBackDuration,
+		maxLookBack,
 	)
 	logger.Info("state store initialised", "path", defaultStatePath)
 
