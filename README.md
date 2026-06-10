@@ -61,6 +61,8 @@ The tool tracks the timestamp of the last successful query in a JSON file so tha
 
 If the file is missing, unreadable, or contains a timestamp older than 1 hour, the tool falls back to a 5-minute look-back window.
 
+> **Note:** the tool assumes a **single running instance** per state file and webhook. The state file is not locked; running two replicas (or two containers sharing the volume) causes duplicate alerts and clobbered state. Scale by running one instance per query/space instead.
+
 ## Running locally
 
 **Prerequisites:** Go 1.25+
