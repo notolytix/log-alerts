@@ -119,7 +119,11 @@ func (l *Logs) dedupLines(entries []types.LogEntry) []string {
 	var deduped []dedupEntry
 	seen := make(map[struct{ level, msg string }]int)
 	for _, entry := range entries {
-		key := struct{ level, msg string }{entry.Level, entry.Msg}
+		// Dedup on the trimmed message: entries differing only beyond the
+		// truncation point render identically, so they should collapse into
+		// one line with a count rather than repeat as identical lines.
+		msg := trimMessage(entry.Msg, l.maxLogLength)
+		key := struct{ level, msg string }{entry.Level, msg}
 		if idx, ok := seen[key]; ok {
 			deduped[idx].count++
 			continue
@@ -127,7 +131,7 @@ func (l *Logs) dedupLines(entries []types.LogEntry) []string {
 		seen[key] = len(deduped)
 		deduped = append(deduped, dedupEntry{
 			level: entry.Level,
-			msg:   trimMessage(entry.Msg, l.maxLogLength),
+			msg:   msg,
 			count: 1,
 		})
 	}
