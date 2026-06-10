@@ -46,6 +46,15 @@ func (f *JsonFileStore) Read() (time.Time, error) {
 		return now.Add(-f.defaultLookBack), nil
 	}
 	stored := time.Unix(0, s.LookBack).UTC()
+	if stored.After(now) {
+		f.logger.Warn(
+			"stored lookback is in the future (clock change?), resetting to default",
+			"stored", stored,
+			"now", now,
+			"default_look_back", f.defaultLookBack,
+		)
+		return now.Add(-f.defaultLookBack), nil
+	}
 	if f.maxLookBack > 0 && now.Sub(stored) > f.maxLookBack {
 		f.logger.Warn(
 			"stored lookback exceeds cap, resetting to default; logs in the gap will be skipped",
