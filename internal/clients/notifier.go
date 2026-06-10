@@ -31,7 +31,9 @@ func (n *Notifier) Send(ctx context.Context, msg string) error {
 	}
 	reader := bytes.NewReader(body)
 	return pkg.Retry(ctx, n.logger, "google chat webhook", n.retryOpts, func() error {
-		reader.Seek(0, 0)
+		if _, err := reader.Seek(0, io.SeekStart); err != nil {
+			return fmt.Errorf("rewinding request body: %w", err)
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.webhookURL, reader)
 		if err != nil {
 			return pkg.RedactURLError(err)
