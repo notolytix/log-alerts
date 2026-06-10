@@ -22,6 +22,9 @@ const (
 	httpFailedAttempts      = 3
 	httpFailedDelay         = 5 * time.Second
 	maxHttpCallsPerCycle    = 16
+	// Google Chat incoming webhooks are rate-limited to roughly one message
+	// per second per space; pacing the sends avoids self-inflicted 429s.
+	sendSpacing = time.Second
 )
 
 var httpCallBudget = httpTimeout*time.Duration(httpFailedAttempts) +
@@ -154,6 +157,13 @@ func (a *App) cycle(ctx context.Context) error {
 
 		sendStart := time.Now()
 		for i, msg := range messages {
+			if i > 0 {
+				select {
+				case <-ctx.Done():
+					return fmt.Errorf("send notification %d/%d: %w", i+1, len(messages), ctx.Err())
+				case <-time.After(sendSpacing):
+				}
+			}
 			if err := a.notifier.Send(ctx, msg); err != nil {
 				return fmt.Errorf("send notification %d/%d: %w", i+1, len(messages), err)
 			}

@@ -46,7 +46,7 @@ func (n *Notifier) Send(ctx context.Context, msg string) error {
 			resp.Body.Close()
 		}()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return fmt.Errorf("webhook returned status %s", resp.Status)
+			return statusError(resp, "webhook")
 		}
 		return nil
 	})

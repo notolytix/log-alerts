@@ -99,8 +99,9 @@ func (v *VictoriaLogsClient) fetch(ctx context.Context, url string) (*http.Respo
 			return pkg.RedactURLError(err)
 		}
 		if r.StatusCode < 200 || r.StatusCode >= 300 {
+			err := statusError(r, "victoria logs query")
 			r.Body.Close()
-			return fmt.Errorf("unexpected status %s", r.Status)
+			return err
 		}
 		resp = r
 		return nil

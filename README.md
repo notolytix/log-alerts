@@ -15,7 +15,7 @@ A lightweight Go tool that queries [VictoriaLogs](https://docs.victoriametrics.c
 9. Appends a **View in Grafana** link to the last message (if `grafanaLogsDashboardURL` is configured).
 10. Sends each message to a Google Chat space via webhook.
 
-Each cycle runs with a context timeout equal to the configured `interval`; if the cycle exceeds its budget it is cancelled and a `WARN` is logged. HTTP calls (VictoriaLogs query and webhook posts) use a **30s** per-request timeout and are retried up to **3 attempts** with a **5-second** delay between attempts. A `WARN` is logged on each failed attempt; if all retries are exhausted the cycle fails (an `ERROR` is logged) and the process continues to the next tick. The process exits non-zero only on fatal startup errors; on `SIGINT`/`SIGTERM` it shuts down cleanly.
+Each cycle runs with a context timeout equal to the configured `interval`; if the cycle exceeds its budget it is cancelled and a `WARN` is logged. HTTP calls (VictoriaLogs query and webhook posts) use a **30s** per-request timeout and are retried up to **3 attempts** with a **5-second** delay between attempts. Client errors that cannot succeed on retry (4xx except 408/429) fail immediately; on **429** a `Retry-After` header is honoured (capped at 1 minute). Webhook posts are paced at one per second to stay within Google Chat's rate limit. A `WARN` is logged on each failed attempt; if all retries are exhausted the cycle fails (an `ERROR` is logged) and the process continues to the next tick. The process exits non-zero only on fatal startup errors; on `SIGINT`/`SIGTERM` it shuts down cleanly.
 
 ## Configuration
 
