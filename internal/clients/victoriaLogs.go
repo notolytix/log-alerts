@@ -18,12 +18,13 @@ import (
 )
 
 type VictoriaLogsClient struct {
-	client    *http.Client
-	logger    *slog.Logger
-	baseURL   string
-	query     string
-	store     store.LookBackStore
-	retryOpts pkg.RetryOptions
+	client         *http.Client
+	logger         *slog.Logger
+	baseURL        string
+	query          string
+	store          store.LookBackStore
+	retryOpts      pkg.RetryOptions
+	ingestionDelay time.Duration
 }
 
 func NewVictoriaLogsClient(
@@ -33,14 +34,16 @@ func NewVictoriaLogsClient(
 	query string,
 	store store.LookBackStore,
 	retryOpts pkg.RetryOptions,
+	ingestionDelay time.Duration,
 ) *VictoriaLogsClient {
 	return &VictoriaLogsClient{
-		client:    client,
-		logger:    logger,
-		baseURL:   baseURL,
-		query:     query,
-		store:     store,
-		retryOpts: retryOpts,
+		client:         client,
+		logger:         logger,
+		baseURL:        baseURL,
+		query:          query,
+		store:          store,
+		retryOpts:      retryOpts,
+		ingestionDelay: ingestionDelay,
 	}
 }
 
@@ -49,7 +52,13 @@ func (v *VictoriaLogsClient) QueryLogs(ctx context.Context) ([]types.LogEntry, t
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	end := time.Now().UTC()
+	// Query only up to now-ingestionDelay: entries timestamped inside the
+	// window but not yet ingested into VictoriaLogs would otherwise be
+	// skipped forever once the window end is committed.
+	end := time.Now().UTC().Add(-v.ingestionDelay)
+	if !end.After(start) {
+		return nil, start, nil
+	}
 	resp, err := v.fetch(ctx, v.buildQuery(v.baseURL, v.query, start, end))
 	if err != nil {
 		return nil, time.Time{}, err

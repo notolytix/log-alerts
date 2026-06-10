@@ -6,7 +6,7 @@ A lightweight Go tool that queries [VictoriaLogs](https://docs.victoriametrics.c
 
 1. On startup runs an initial cycle, then ticks on the configured `interval`.
 2. Reads the last query timestamp from a JSON state file (default: `/var/lib/log-alerts/data/time_position.json`). If absent or stale, falls back to a **5-minute** look-back window (capped at **1 hour**).
-3. Queries VictoriaLogs using a [LogsQL](https://docs.victoriametrics.com/victorialogs/logsql/) query starting from that timestamp.
+3. Queries VictoriaLogs using a [LogsQL](https://docs.victoriametrics.com/victorialogs/logsql/) query starting from that timestamp. The window ends at `now - ingestionDelay` (default **30s**) so that entries which are timestamped inside the window but have not yet been ingested into VictoriaLogs are picked up by a later cycle instead of being skipped forever.
 4. Persists the new timestamp back to the state file so subsequent runs only fetch new entries.
 5. Groups results by **host** and **service**.
 6. Deduplicates identical log messages, appending a repeat count where applicable.
@@ -26,6 +26,7 @@ Configuration is loaded from a TOML file (default: `config.toml`).
 logger = "text"                                                # "text" (default) or "json"
 logLevel = "info"                                              # "debug", "info", "warn", or "error"
 interval = "5m"                                                # poll interval as a Go duration (default "5m")
+ingestionDelay = "30s"                                         # query lag behind real time, covers ingestion latency (default "30s")
 victoriaLogsURL = "http://your-victoria-logs-host:9428"        # required
 victoriaLogsQuery = '''level:~"ERROR|WARN"'''                  # required — LogsQL query
 grafanaLogsDashboardURL = "https://grafana.example.com/d/x"    # optional — appended as link to last message
@@ -47,6 +48,7 @@ googleChatWebHookUrl = "https://chat.googleapis.com/v1/spaces/..."  # required
 | `logger`                  | no       | Log format: `text` or `json` (default `text`)                                 |
 | `logLevel`                | no       | Minimum log level: `debug`, `info`, `warn`, `error` (default `info`)          |
 | `interval`                | no       | Poll interval as a Go duration string, e.g. `30s`, `5m`, `1h` (default `5m`)  |
+| `ingestionDelay`          | no       | How far the query window lags behind real time, as a Go duration. Gives the log pipeline time to ingest entries before they are queried (default `30s`) |
 | `maxGoogleChatBoxes`      | no       | Max number of messages sent to Google Chat; extras are skipped (0 = no limit) |
 
 ### `[receivers]`

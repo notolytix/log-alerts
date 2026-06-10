@@ -15,6 +15,7 @@ type Application struct {
 	Logger                  string `toml:"logger"`
 	LogLevel                string `toml:"logLevel"`
 	Interval                string `toml:"interval"`
+	IngestionDelay          string `toml:"ingestionDelay"`
 	VictoriaLogsURL         string `toml:"victoriaLogsURL"`
 	GrafanaLogsDashboardURL string `toml:"grafanaLogsDashboardURL"`
 	LogLength               int    `toml:"logLength"`

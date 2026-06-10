@@ -18,6 +18,7 @@ const (
 	defaultLookBackDuration = 5 * time.Minute
 	maxLookBackDuration     = 1 * time.Hour
 	defaultInterval         = 5 * time.Minute
+	defaultIngestionDelay   = 30 * time.Second
 	httpTimeout             = 30 * time.Second
 	httpFailedAttempts      = 3
 	httpFailedDelay         = 5 * time.Second
@@ -48,6 +49,11 @@ func New(cfg *pkg.Config, logger *slog.Logger) (*App, error) {
 		return nil, fmt.Errorf("invalid interval: %w", err)
 	}
 
+	ingestionDelay, err := parseIngestionDelay(cfg.Application.IngestionDelay)
+	if err != nil {
+		return nil, fmt.Errorf("invalid ingestionDelay: %w", err)
+	}
+
 	httpClient, err := clients.NewClient(clients.ClientOptions{Timeout: httpTimeout})
 	if err != nil {
 		return nil, fmt.Errorf("create http client: %w", err)
@@ -70,6 +76,7 @@ func New(cfg *pkg.Config, logger *slog.Logger) (*App, error) {
 		cfg.Application.VictoriaLogsQuery,
 		stateStore,
 		retry,
+		ingestionDelay,
 	)
 
 	notifier := clients.NewNotifier(
@@ -170,6 +177,20 @@ func (a *App) cycle(ctx context.Context) error {
 		return fmt.Errorf("commit state: %w", err)
 	}
 	return nil
+}
+
+func parseIngestionDelay(raw string) (time.Duration, error) {
+	if raw == "" {
+		return defaultIngestionDelay, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, err
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("ingestionDelay must not be negative, got %s", d)
+	}
+	return d, nil
 }
 
 func parseInterval(raw string) (time.Duration, error) {
